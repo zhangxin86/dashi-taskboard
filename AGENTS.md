@@ -1,3 +1,7 @@
+# Installing this fork on macOS
+
+For an install request, follow [INSTALL.md](INSTALL.md) from the requested revision. Run `/bin/bash install.sh` from a clean copy. Keep existing Codex sessions running. Report `restart_required` separately from `sidebar_verified`. Do not run the development build or claim tasks during installation.
+
 # Project Development Rules
 
 For feature work in this repository, use this order:
