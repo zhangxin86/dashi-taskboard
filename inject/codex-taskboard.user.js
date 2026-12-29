@@ -87,6 +87,7 @@
   let hostContextTimer = null;
   let hostUiLanguage = null;
   let entryLabel = null;
+  let entryTemplate = null;
   let statusView = "idle";
   let loadError = null;
   let lastFocusedElement = null;
@@ -166,10 +167,21 @@
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.setAttribute(OWNED_ATTRIBUTE, "true");
+    // In the main-pane layout the native titlebar is outside the pane.
+    const mainHost = `main[data-app-shell-main-surface][${HOST_ATTRIBUTE}="true"]`;
+    const paneTitlebar = `[data-app-shell-page-surface]:has(${mainHost}) > [data-app-shell-titlebar="true"]`;
     style.textContent = `
+      #${ENTRY_ID}:not([aria-current]):hover {
+        background-color: var(--color-token-list-hover-background, color-mix(in srgb, currentColor 5%, transparent));
+      }
       #${ENTRY_ID}[aria-current="page"] {
         background: var(--color-token-list-hover-background, color-mix(in srgb, currentColor 8%, transparent));
         color: var(--color-token-foreground, inherit);
+      }
+      #${ENTRY_ID} [data-taskboard-symbol] {
+        color: inherit;
+        flex-shrink: 0;
+        pointer-events: none;
       }
       #${ENTRY_ID}:focus-visible {
         outline: 2px solid var(--color-token-border, Highlight);
@@ -194,6 +206,20 @@
       [${HOST_ATTRIBUTE}="true"] [data-app-shell-main-titlebar="true"] {
         visibility: hidden !important;
       }
+      /* Let the board own its title, controls and drag region. Keep the
+         native sidebar controls and their surrounding drag area. */
+      ${paneTitlebar} {
+        -webkit-app-region: initial !important;
+      }
+      ${paneTitlebar} > [data-app-shell-header-slot="start"] {
+        -webkit-app-region: drag !important;
+      }
+      ${paneTitlebar} > :not([data-app-shell-header-slot="start"]) {
+        display: none !important;
+      }
+      ${mainHost} {
+        margin-top: 0 !important;
+      }
       :root[data-codex-taskboard-open="true"] nav[data-app-navigation-rail] button[data-selected]:not(#${ENTRY_ID}):not(:hover) {
         color: var(--button-text-color) !important;
       }
@@ -212,6 +238,12 @@
       #${ENTRY_ID}[data-selected] [data-taskboard-icon="filled"] {
         display: initial;
       }
+      #${ENTRY_ID}[data-taskboard-expanded][data-selected] [data-taskboard-icon="outline"] {
+        display: initial;
+      }
+      #${ENTRY_ID}[data-taskboard-expanded][data-selected] [data-taskboard-icon="filled"] {
+        display: none;
+      }
       #${PAGE_ID} {
         position: absolute;
         top: var(--app-shell-titlebar-height, 0px);
@@ -226,6 +258,9 @@
         background: Canvas;
         color: CanvasText;
         pointer-events: auto;
+      }
+      ${mainHost} > #${PAGE_ID} {
+        top: 0;
       }
       #${PAGE_ID}[hidden] {
         display: none !important;
@@ -311,36 +346,35 @@
   function sidebarReferenceButton() {
     const scroll = document.querySelector("[data-app-action-sidebar-scroll]");
     if (!scroll) return null;
-    const buttons = Array.from(scroll.querySelectorAll("button"));
-    const explore = buttons.find((button) => (
-      button.getAttribute(OWNED_ATTRIBUTE) !== "true"
-      && buttonMatches(button, EXPLORE_LABELS)
-    ));
+    const buttons = Array.from(scroll.querySelectorAll("button")).filter((button) =>
+      !button.hasAttribute(OWNED_ATTRIBUTE)
+      && !button.closest("[data-app-action-sidebar-section],[data-app-action-sidebar-thread-id],[data-app-action-sidebar-project-row]"));
+    const plugin = buttons.find((button) => buttonMatches(button, ["插件", "plugins"]));
+    if (plugin) return plugin;
+    const explore = buttons.find((button) => buttonMatches(button, EXPLORE_LABELS));
     if (explore) return explore;
-    const plugin = buttons.find((button) => (
-      button.getAttribute(OWNED_ATTRIBUTE) !== "true"
-      && buttonMatches(button, ["插件", "plugins"])
-    ));
-    if (plugin?.parentElement) {
-      const siblings = Array.from(plugin.parentElement.children)
-        .filter((child) => child.tagName === "BUTTON");
-      if (siblings.length >= 3) return plugin;
-    }
     const firstSection = scroll.querySelector("[data-app-action-sidebar-section]");
     const sectionTop = firstSection?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY;
     const groups = Array.from(scroll.querySelectorAll("div")).filter((element) => {
       const directButtons = Array.from(element.children)
-        .filter((child) => child.tagName === "BUTTON");
+        .filter((child) => child.tagName === "BUTTON" && !child.hasAttribute(OWNED_ATTRIBUTE));
       return directButtons.length >= 3 && element.getBoundingClientRect().top < sectionTop;
     });
     const group = groups.sort((l, r) => r.children.length - l.children.length)[0];
     return Array.from(group?.children || [])
-      .filter((child) => child.tagName === "BUTTON").at(-1) || null;
+      .filter((child) => child.tagName === "BUTTON" && !child.hasAttribute(OWNED_ATTRIBUTE)).at(-1) || null;
   }
 
   function replaceEntryIcon(button) {
-    const icon = button.querySelector("svg");
-    if (!icon) return;
+    let icon = button.querySelector("svg");
+    if (!icon) {
+      icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      icon.setAttribute("width", "18");
+      icon.setAttribute("height", "18");
+      button.prepend(icon);
+    }
+    icon.setAttribute("data-taskboard-symbol", "");
+    icon.setAttribute("aria-hidden", "true");
     icon.setAttribute("viewBox", "0 0 24 24");
     icon.setAttribute("fill", "none");
     icon.setAttribute("stroke", "currentColor");
@@ -357,6 +391,23 @@
     `;
   }
 
+  // Keep the native wrappers, including the icon and the text baseline, across
+  // sidebar versions that render their labels as plain or nested text nodes.
+  function findEntryLabel(button) {
+    const nodes = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+    let fallback = null;
+    while (nodes.nextNode()) {
+      const node = nodes.currentNode;
+      if (node.parentElement.closest("svg,kbd,script,style") || !node.data.trim()) continue;
+      if (["插件", "plugins", ...EXPLORE_LABELS].includes(normalizedLabel(node.data))) return node;
+      fallback ??= node;
+    }
+    if (fallback) return fallback;
+    const label = document.createElement("span");
+    button.append(label);
+    return label;
+  }
+
   function createEntry(reference) {
     const button = reference.cloneNode(true);
     button.id = ENTRY_ID;
@@ -370,14 +421,19 @@
     button.setAttribute(OWNED_ATTRIBUTE, "true");
     button.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
     button.querySelectorAll("span.absolute.end-0.top-0").forEach((node) => node.remove());
-    entryLabel = button.querySelector(".sr-only")
-      || button.querySelector(".text-fade-truncate");
+    // A cloned entry must never be mistaken for the host's Plugins destination.
+    for (const name of ["data-sidebar-destination", "data-sidebar-cycle-item",
+      "aria-pressed", "aria-disabled", "aria-current", "data-selected", "tabindex"]) {
+      button.removeAttribute(name);
+    }
+    button.toggleAttribute("data-taskboard-expanded", !reference.closest("nav[data-app-navigation-rail]"));
+    entryLabel = findEntryLabel(button);
     syncEntryText(button);
     replaceEntryIcon(button);
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      openTaskboard();
+      if (!active || loadError) openTaskboard();
     });
     return button;
   }
@@ -387,7 +443,6 @@
     button.setAttribute("aria-label", hostText("打开任务面板", "Open Taskboard"));
     button.setAttribute("title", hostText("任务面板", "Taskboard"));
     if (entryLabel) entryLabel.textContent = hostText("任务面板", "Taskboard");
-    else button.textContent = hostText("任务面板", "Taskboard");
   }
 
   function syncEntryState() {
@@ -407,8 +462,16 @@
     installStyles();
     const reference = findReferenceButton();
     if (!reference?.parentElement) return;
-    if (!entry) entry = createEntry(reference);
-    if (entry.parentElement !== reference.parentElement || entry.nextElementSibling !== reference) {
+    if (!entry || entryTemplate !== reference) {
+      entry?.remove();
+      entryTemplate = reference;
+      entry = createEntry(reference);
+    }
+    const afterPlugins = !reference.closest("nav[data-app-navigation-rail]")
+      && buttonMatches(reference, ["插件", "plugins"]);
+    if (afterPlugins) {
+      if (entry.previousElementSibling !== reference) reference.after(entry);
+    } else if (entry.nextElementSibling !== reference) {
       reference.before(entry);
     }
     syncEntryState();
@@ -430,6 +493,18 @@
 
   function findPageMount() {
     const frameHost = findPageHost();
+    // Codex 26.1218 uses a main pane in place of the legacy content layout.
+    if (!frameHost) {
+      const panes = Array.from(document.querySelectorAll(
+        "main[data-app-shell-main-surface] [data-app-shell-main-pane]",
+      )).filter((pane) => !pane.closest('[hidden], [inert], [aria-hidden="true"]')
+        && pane.getClientRects().length > 0);
+      if (panes.length !== 1) return null;
+      const pane = panes[0];
+      // The chat pane can be split by a document preview. Cover both while
+      // the board is open, without closing the user's document.
+      return { frameHost: pane, surface: pane.closest("main[data-app-shell-main-surface]"), rail: null };
+    }
     const viewport = frameHost?.closest?.("[data-app-shell-main-content-layout]");
     const surface = viewport?.closest("[data-app-shell-workspace-row]");
     const rail = surface?.querySelector("nav[data-app-navigation-rail]");
@@ -716,7 +791,14 @@
     const [selectedProjectId, projectMetadata, currentUser] = await Promise.all([
       selectedNativeProjectId(),
       readCodexProjectMetadata(),
-      requestHost("read-current-user"),
+      requestHost("read-current-user").catch((error) => {
+        // Some Electron versions don't implement the optional account lookup.
+        // Use the existing display-name identity path, as for accounts without email.
+        if (!/["']?mcp-request["']? is not implemented in Electron/i.test(error?.message ?? "")) {
+          throw error;
+        }
+        return { userId: "" };
+      }),
     ]);
     const user = await readCodexUser(typeof currentUser.userId === "string" ? currentUser.userId : "");
     codexProjectMetadata = projectMetadata;
@@ -1448,6 +1530,7 @@
       codexHostId: payload.codexHostId,
       projectName: payload.projectName,
       workspacePath: payload.workspacePath,
+      ...(payload.workspaceRoot === undefined ? {} : { workspaceRoot: payload.workspaceRoot }),
       ...(payload.remoteProjects === undefined ? {} : { remoteProjects: payload.remoteProjects }),
       skillPath: payload.skillPath,
       ...(payload.automationId === undefined ? {} : { automationId: payload.automationId }),
@@ -2101,6 +2184,9 @@
   }
 
   function rescueOccludedPage() {
+    // Native popovers can temporarily cover the pane. Moving the iframe to
+    // body here would make the next observer refresh move it back and reload.
+    if (page?.parentElement?.matches("main[data-app-shell-main-surface]")) return false;
     // Some hosts (for example Codex++ builds) paint a fixed page overlay above the
     // workspace inside their own stacking context. A page mounted under
     // WorkspaceContent (position:relative; isolate) cannot paint above that overlay,
@@ -2159,6 +2245,27 @@
     syncEntryState();
     void prepareTaskboard(generation);
     scheduleOcclusionCheck();
+  }
+
+  // The expanded sidebar no longer requires an aside/nav wrapper or fixed labels.
+  // Close before the native route changes, so a layout refresh cannot move the
+  // active panel over the new conversation. Never consume the native action.
+  function leaveForSidebar(event) {
+    if (!active || destroyed || event.defaultPrevented) return;
+    if (event.type === "pointerdown" && event.button !== 0) return;
+    const target = event.target;
+    if (!target?.closest || entry?.contains(target) || page?.contains(target)) return;
+    if (target.closest("[data-app-action-sidebar-section-toggle]")) return;
+    if (target.closest("nav[data-app-navigation-rail]")) return; // rail handles repeat navigation
+    const sidebar = target.closest(
+      "[data-app-shell-leading-sidebar], [data-app-shell-floating-left-panel], "
+      + "[data-app-action-sidebar-scroll], [data-app-action-sidebar-thread-id], "
+      + "[data-sidebar-chatgpt-conversation-key], [data-app-action-sidebar-project-row], "
+      + "[data-app-action-sidebar-project-id], [data-sidebar-destination], [data-sidebar-cycle-item]",
+    );
+    if (sidebar || (event.isTrusted && entry?.parentElement?.contains(target))) {
+      closeTaskboard(false);
+    }
   }
 
   function isNativePageNavigation(target) {
@@ -2257,6 +2364,8 @@
     hostRequests.clear();
     pendingThreadCreation = null;
     document.removeEventListener("DOMContentLoaded", mount);
+    window.removeEventListener("pointerdown", leaveForSidebar, true);
+    window.removeEventListener("click", leaveForSidebar, true);
     document.removeEventListener("click", onDocumentClick, true);
     window.removeEventListener("message", onFrameMessage);
     window.removeEventListener("message", onHostBridgeMessage);
@@ -2267,6 +2376,7 @@
     document.querySelectorAll(`[${OWNED_ATTRIBUTE}="true"]`).forEach((node) => node.remove());
     entry = null;
     entryLabel = null;
+    entryTemplate = null;
     page = null;
     frame = null;
     dragRegion = null;
@@ -2302,6 +2412,8 @@
   window.addEventListener("popstate", onNativeRouteChange);
   window.addEventListener("hashchange", onNativeRouteChange);
   window.addEventListener("resize", scheduleRefresh);
+  window.addEventListener("pointerdown", leaveForSidebar, true);
+  window.addEventListener("click", leaveForSidebar, true);
   document.addEventListener("click", onDocumentClick, true);
   if (document.documentElement) mount();
   else document.addEventListener("DOMContentLoaded", mount, { once: true });
