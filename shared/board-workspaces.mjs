@@ -9,8 +9,13 @@ export function resolveBoardParent(child, projects, roots) {
   const candidates = entries.filter(([, root]) => typeof root === "string" &&
     root.startsWith("/") && root !== "/" && child.startsWith(root + "/"));
   if (!candidates.length) return undefined;
-  if (candidates.length !== 1) return null;
-  const [id, root] = candidates[0];
+  // A registered direct parent takes precedence over more general roots.
+  // Two registrations for that same parent remain ambiguous.
+  const parent = child.slice(0, child.lastIndexOf("/"));
+  const direct = candidates.filter(([, root]) => root === parent);
+  const matches = direct.length ? direct : candidates;
+  if (matches.length !== 1) return null;
+  const [id, root] = matches[0];
   const project = projects.find(p => p.id === id);
   if (!project || project.projectKind === "remote" || (project.hostId && project.hostId !== "local")
       || (project.workspacePath && project.workspacePath !== root)) return null;
