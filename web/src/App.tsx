@@ -31,7 +31,7 @@ import {
   getJiraConnection,
   getTaskboardRevision,
   getTaskboardMetadata,
-  listArchivedTasks,
+  listTaskPage,
   listDevelopmentContexts,
   listDeviceWorkspaces,
   listProjects,
@@ -77,6 +77,7 @@ import {
   RefreshIcon,
   RelationIcon,
 } from "./components/SemanticIcons";
+import { watchLocalStream } from "./localRealtime";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
 import { resolveBoardParent } from "../../shared/board-workspaces.mjs";
 import { TaskboardIcon } from "./components/TaskboardIcon";
@@ -568,6 +569,7 @@ function taskToDraft(task: Task): TaskDraft {
 }
 
 interface LocalRealtimeSyncProps {
+  loadedRevision: { readonly current: number | undefined };
   selectedProjectId: string;
   detailTaskId: string | null;
   refreshProjectList: () => Promise<void>;
@@ -583,6 +585,7 @@ interface LocalRealtimeSyncProps {
 }
 
 function LocalRealtimeSync({
+  loadedRevision,
   selectedProjectId,
   detailTaskId,
   refreshProjectList,
@@ -601,7 +604,6 @@ function LocalRealtimeSync({
   }, [selectedProjectId, detailTaskId]);
 
   useEffect(() => {
-    const source = new EventSource(eventsUrl);
     let refreshTimer: number | undefined;
     let refreshProjectsPending = false;
     const pendingTaskProjects = new Set<string | undefined>();
@@ -609,8 +611,9 @@ function LocalRealtimeSync({
     const scheduleRefresh = (options: { projects?: boolean; tasks?: boolean; projectId?: string }) => {
       refreshProjectsPending ||= options.projects === true;
       if (options.tasks) pendingTaskProjects.add(options.projectId);
-      window.clearTimeout(refreshTimer);
+      if (refreshTimer !== undefined) return;
       refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
         const { selectedProjectId } = selectionRef.current;
         if (refreshProjectsPending) void refreshProjectList();
         if (
@@ -693,9 +696,7 @@ function LocalRealtimeSync({
       }
     };
 
-    EVENT_NAMES.forEach((name) => source.addEventListener(name, handleEvent));
-    source.onopen = () => {
-      setConnection("live");
+    const catchUp = () => {
       const { selectedProjectId, detailTaskId } = selectionRef.current;
       void refreshProjectBoardDisplaySettings();
       scheduleRefresh({ projects: true, tasks: Boolean(selectedProjectId) });
@@ -707,17 +708,25 @@ function LocalRealtimeSync({
         setAttachmentsRevision((current) => current + 1);
       }
     };
-    source.onerror = () => {
-      setConnection("reconnecting");
-    };
-
+    const stop = watchLocalStream({
+      open: () => new EventSource(eventsUrl),
+      eventNames: EVENT_NAMES,
+      onEvent: handleEvent,
+      onConnected: () => {
+        setConnection("live");
+        catchUp();
+      },
+      onDisconnected: () => setConnection("reconnecting"),
+      getLoadedRevision: () => loadedRevision.current,
+      catchUp,
+    });
     return () => {
+      stop();
       window.clearTimeout(refreshTimer);
-      EVENT_NAMES.forEach((name) => source.removeEventListener(name, handleEvent));
-      source.close();
     };
   }, [
     eventsUrl,
+    loadedRevision,
     refreshProjectBoardDisplaySettings,
     refreshProjectList,
     refreshTasks,
@@ -858,6 +867,7 @@ export function App() {
   const [automationCatalogError, setAutomationCatalogError] = useState<string | null>(null);
   const projectsRequestRef = useRef(0);
   const tasksRequestRef = useRef(0);
+  const loadedRevision = useRef<number | undefined>(undefined);
   const tasksRef = useRef<Task[]>([]);
   const undoSequenceRef = useRef(0);
   const undoStackRef = useRef<UndoOperation[]>([]);
@@ -2073,11 +2083,17 @@ export function App() {
     ));
     try {
       const taskProjectId = projectId === ALL_PROJECTS_ID ? undefined : projectId;
-      const [nextTasks, nextArchivedTasks] = await Promise.all([
-        listTasks(taskProjectId, options.signal),
-        listArchivedTasks(taskProjectId, options.signal),
+      const [active, archived] = await Promise.all([
+        listTaskPage(taskProjectId, "false", options.signal),
+        listTaskPage(taskProjectId, "true", options.signal),
       ]);
       if (requestId !== tasksRequestRef.current) return;
+      // A move between the two reads leaves the older page needing a refresh.
+      loadedRevision.current = active.revision !== undefined && archived.revision !== undefined
+        ? Math.min(active.revision, archived.revision)
+        : undefined;
+      const nextTasks = active.tasks;
+      const nextArchivedTasks = archived.tasks;
       setTasks(sortTasks(nextTasks));
       setArchivedTasks(sortTasks(nextArchivedTasks));
       setProjects((current) => current.map((project) => {
@@ -2096,7 +2112,7 @@ export function App() {
         setTasksLoadError({ source: "tasks", requestId, message: errorMessage(error) });
       }
     } finally {
-      if (!options.quiet && requestId === tasksRequestRef.current) setTasksLoading(false);
+      if (requestId === tasksRequestRef.current) setTasksLoading(false);
     }
   }, []);
 
@@ -3409,6 +3425,7 @@ export function App() {
       <div className={`app-shell${embedded ? " embedded" : ""}`} style={appShellStyle}>
       {taskboardMetadata && taskboardMetadata.mode !== "cloud" && (
         <LocalRealtimeSync
+          loadedRevision={loadedRevision}
           selectedProjectId={taskScopeProjectId}
           detailTaskId={detailTaskId}
           refreshProjectList={refreshProjectList}

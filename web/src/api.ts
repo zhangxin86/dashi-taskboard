@@ -543,19 +543,18 @@ export async function listDevelopmentContexts(
   );
 }
 
-async function listTasksByArchive(
+export async function listTaskPage(
   projectId: string | undefined,
   archived: "true" | "false",
   signal?: AbortSignal,
-): Promise<Task[]> {
+): Promise<{ tasks: Task[]; revision?: number }> {
   const params = new URLSearchParams({ archived });
   if (projectId) params.set("projectId", projectId);
-  const data = await request<{ tasks: Task[] }>(`/api/tasks?${params}`, { signal });
-  return data.tasks;
+  return request(`/api/tasks?${params}`, { signal });
 }
 
-export function listTasks(projectId?: string, signal?: AbortSignal): Promise<Task[]> {
-  return listTasksByArchive(projectId, "false", signal);
+export async function listTasks(projectId?: string, signal?: AbortSignal): Promise<Task[]> {
+  return (await listTaskPage(projectId, "false", signal)).tasks;
 }
 
 export async function getTask(taskId: string, signal?: AbortSignal): Promise<Task> {
@@ -566,8 +565,8 @@ export async function getTask(taskId: string, signal?: AbortSignal): Promise<Tas
   return data.task;
 }
 
-export function listArchivedTasks(projectId?: string, signal?: AbortSignal): Promise<Task[]> {
-  return listTasksByArchive(projectId, "true", signal);
+export async function listArchivedTasks(projectId?: string, signal?: AbortSignal): Promise<Task[]> {
+  return (await listTaskPage(projectId, "true", signal)).tasks;
 }
 
 export async function createTask(projectId: string, draft: TaskDraft, threadId?: string): Promise<Task> {

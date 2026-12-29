@@ -1112,9 +1112,13 @@ function parseComposerTurn(body) {
 
 class EventHub {
   constructor() {
+    // A new server process must invalidate any snapshot from the previous one.
+    this.revision = Date.now();
     this.clients = new Set();
     this.keepAlive = setInterval(() => {
-      for (const response of this.clients) response.write(": keep-alive\n\n");
+      // Comment-only keep-alives are invisible to EventSource listeners.
+      const heartbeat = `event: heartbeat\ndata: ${this.revision}\n\n`;
+      for (const response of this.clients) response.write(heartbeat);
     }, 20_000);
     this.keepAlive.unref();
   }
@@ -1132,6 +1136,8 @@ class EventHub {
   }
 
   emit(type, value) {
+    // Saving a local filter, selection or read receipt must not reload the board.
+    if (type !== "client-storage.updated") this.revision += 1;
     const event = {
       type,
       projectId: value.projectId ?? value.project?.id ?? value.task?.projectId,
@@ -1139,7 +1145,7 @@ class EventHub {
       ...value,
       at: new Date().toISOString(),
     };
-    const message = `event: ${type}\ndata: ${JSON.stringify(event)}\n\n`;
+    const message = `id: ${this.revision}\nevent: ${type}\ndata: ${JSON.stringify(event)}\n\n`;
     for (const response of this.clients) response.write(message);
   }
 
@@ -2488,11 +2494,24 @@ export function createTaskboardServer(options = {}) {
         );
       }
 
+      if (pathname === "/api/revisions") {
+        if (request.method !== "GET") return methodNotAllowed(response, ["GET"]);
+        const since = url.searchParams.get("since");
+        if (!since || !/^\d+$/.test(since) || !Number.isSafeInteger(Number(since))
+          || [...url.searchParams].length !== 1) {
+          throw new ApiError(400, "INVALID_QUERY_PARAMETER", "Expected a single non-negative integer since");
+        }
+        return sendJson(response, 200, {
+          revision: events.revision,
+          changed: events.revision !== Number(since),
+        });
+      }
+
       if (pathname === "/api/tasks") {
         if (request.method === "GET") {
           const filters = parseTaskFilters(url.searchParams);
           if (!filters.projectId || filters.projectId === JIRA_PROJECT_ID) await jira.sync();
-          return sendJson(response, 200, { tasks: database.listTasks(filters) });
+          return sendJson(response, 200, { tasks: database.listTasks(filters), revision: events.revision });
         }
         if (request.method === "POST") {
           const actor = actorFromRequest(request);
