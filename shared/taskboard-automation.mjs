@@ -17,6 +17,7 @@ const HOST_REQUEST_FIELDS = new Set([
   "projectName",
   "workspacePath",
   "remoteProjects",
+  "workspaceRoot",
   "skillPath",
   "automationId",
   "enabledByUser",
@@ -41,6 +42,8 @@ export function parseTaskboardAutomationHostRequest(value) {
   if (codexProjectKind === "local" && codexHostId !== "local") return null;
   if (codexProjectKind === "remote" && codexHostId === "local") return null;
   if (!validAbsolutePath(value.workspacePath) || !validAbsolutePath(value.skillPath)) return null;
+  if (value.workspaceRoot !== undefined && (codexProjectKind !== "local"
+    || !validAbsolutePath(value.workspaceRoot) || !value.workspacePath.startsWith(value.workspaceRoot + "/"))) return null;
   const remoteProjects = value.remoteProjects === undefined ? [] : value.remoteProjects;
   if (
     !Array.isArray(remoteProjects)
@@ -77,6 +80,7 @@ export function parseTaskboardAutomationHostRequest(value) {
     codexHostId,
     projectName: value.projectName,
     workspacePath: value.workspacePath,
+    ...(value.workspaceRoot === undefined ? {} : { workspaceRoot: value.workspaceRoot }),
     ...(value.remoteProjects === undefined ? {} : { remoteProjects }),
     skillPath: value.skillPath,
     ...(value.automationId === undefined ? {} : { automationId: value.automationId }),
@@ -95,6 +99,7 @@ export function buildTaskboardAutomationName(request) {
 export function buildTaskboardAutomationPrompt(request) {
   const taskctlCommand = buildTaskctlCommand(request);
   const remoteProject = request.codexProjectKind === "remote";
+  const scoped = !remoteProject && request.workspaceRoot;
   const remoteProjects = request.remoteProjects ?? [];
   const candidateInstructions = [
     "从返回的 todo 中只选择依赖已完成的议题：relations.blockedBy 为空，或其中每个依赖的 status 都严格等于 done。无依赖的 todo 仍可并行处理。若有 todo 但全部被未完成依赖阻塞，本轮直接结束，不暂停自动化，也不创建或打开新的任务会话。",
@@ -127,6 +132,10 @@ export function buildTaskboardAutomationPrompt(request) {
   return [
     `[$manage-taskboard](${request.skillPath}) e-taskboard 每 ${request.intervalMinutes} 分钟检查任务面板中的「${request.projectName}」项目（项目 ID：${request.taskboardProjectId}，项目目录：${request.workspacePath}）。`,
     `本轮所有 taskctl 操作都使用完整命令前缀 ${taskctlCommand}，不要使用 PATH 中的 taskctl。`,
+    ...(scoped ? [
+      `这是共享父项目下的独立看板。认领、派发或读写代码前先执行 cd -- ${shellQuote(request.workspacePath)} && pwd -P，必须恰好返回 ${JSON.stringify(request.workspacePath)}。再执行 ${taskctlCommand} context current --cwd ${shellQuote(request.workspacePath)} --json，确认 project.id 是 ${JSON.stringify(request.taskboardProjectId)} 且 project.workspacePath 是上述目录。读取该目录 AGENTS.md。任一检查失败、目录不符或存在歧义就停止，不改卡、不派发。后续命令显式指定此工作目录，不在父目录或其他看板目录执行。当前看板不自动切换到其他工作树。`,
+      `先核对每张候选卡的 projectId 与当前看板一致。已有完整绑定时仅在其 workspacePath 与上述目录一致、host 为本机、threadId 与卡片一致时按原会话规则交接，消息中写明看板和绝对目录。保留原绑定，不把父项目 ID 覆盖到旧卡。目录或绑定冲突就跳过，不能改派。未绑定卡在认领前再次核对实际目录和项目。`,
+    ] : []),
     `开始时先运行 ${taskctlCommand} issue list --project ${request.taskboardProjectId} --status todo --json。若没有 todo，直接结束；Taskboard 主机侧会暂停当前自动化，不要创建或打开新的任务会话。`,
     ...executionInstructions,
     `本次处理或交接后，再次运行 ${taskctlCommand} issue list --project ${request.taskboardProjectId} --status todo --json。若没有 todo，直接结束；Taskboard 主机侧会暂停当前自动化，避免后续创建空会话。`,
@@ -178,6 +187,11 @@ export function taskboardAutomationPolicyOperation(request, {
 }
 
 export async function reconcileTaskboardAutomation(request, rpc) {
+  if (request.operation === "ensure-active" && request.codexProjectKind === "local"
+      && request.workspaceRoot) {
+    const { checkBoardWorkspace } = await import("./check-board-workspace.mjs");
+    await checkBoardWorkspace(request);
+  }
   const listed = await rpc("list-automations", {});
   const items = Array.isArray(listed?.items) ? listed.items : [];
   const name = buildTaskboardAutomationName(request);
