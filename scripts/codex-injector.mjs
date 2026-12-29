@@ -1200,6 +1200,13 @@ async function requestCodexAutomationViaCdp(cdp, executionContextId, method, par
         resolve({ ok: false, error: "当前 Codex 版本没有提供原生自动任务能力" });
         return;
       }
+      // Recent Mac renderers silently drop the old fetch IPC. Select the
+      // app-host service before sending, never retry a timed-out write.
+      if (typeof bridge.getInitialSidebarBootstrap !== "function"
+          && typeof window.MessageChannel === "function" && navigator.platform.startsWith("Mac")) {
+        resolve({ useNativeAutomations: true });
+        return;
+      }
       let settled = false;
       const finish = (result) => {
         if (settled) return;
@@ -1252,7 +1259,8 @@ async function requestCodexAutomationViaCdp(cdp, executionContextId, method, par
     );
   }
   const response = evaluation.result.value;
-  if (String(response?.error || "").includes("HTTP requests must use the HTTP fetch service.")) {
+  if (response?.useNativeAutomations ||
+      String(response?.error || "").includes("HTTP requests must use the HTTP fetch service.")) {
     // Codex 26 removed the renderer IPC fetch channel; app-host MessagePort RPC is the replacement.
     return requestNativeCodexAutomation(cdp, executionContextId, method, params);
   }
@@ -1928,6 +1936,11 @@ async function applyTaskboardAutomationPolicy(
     previousTodoGate, evaluatedTodoGate,
   } = {},
 ) {
+  if (request.enabledByUser && request.codexProjectKind === "local"
+      && request.workspaceRoot) {
+    const { checkBoardWorkspace } = await import("../shared/check-board-workspace.mjs");
+    await checkBoardWorkspace(request);
+  }
   const todoResponse = request.enabledByUser
     ? await fetch(
       `${taskboardBaseUrl}/api/tasks?projectId=${encodeURIComponent(request.taskboardProjectId)}&status=todo`,
@@ -2035,6 +2048,7 @@ function storedAutomationPolicy(request) {
     codexHostId: request.codexHostId,
     projectName: request.projectName,
     workspacePath: request.workspacePath,
+    ...(request.workspaceRoot ? { workspaceRoot: request.workspaceRoot } : {}),
     remoteProjects: request.remoteProjects ?? [],
     skillPath: request.skillPath,
     ...(request.automationId ? { automationId: request.automationId } : {}),
@@ -2982,6 +2996,15 @@ async function injectAll(
       onCodexAppServerUnavailable,
     );
     if (connection) injectedTargets.set(target.id, connection);
+    const statusFile = process.env.CODEX_TASKBOARD_SIDEBAR_STATUS;
+    if (statusFile && result.entryMounted && result.pageVisible && result.frameReady && result.frameLoaded) {
+      // The launcher's normal diagnostic output can include private URLs and titles.
+      // Publish only a receipt for this process and this verified open.
+      await writeFile(statusFile + ".tmp", JSON.stringify({
+        pid: process.pid, entryMounted: true, frameReady: true, frameLoaded: true,
+      }), { mode: 0o600 });
+      await rename(statusFile + ".tmp", statusFile);
+    }
     results.push({ targetId: target.id, title: target.title, url: target.url, ...result });
   }
   return results;
@@ -3305,6 +3328,8 @@ async function main() {
       const launchPromise = (async () => {
         const launched = await launchCodexWithPipe(options.appPath);
         codexProcess = launched.child;
+        if (process.platform === "darwin") codexAppPid = launched.child.pid;
+        if (process.env.CODEX_TASKBOARD_SIDEBAR_STATUS) launched.child.once("exit", requestStop);
         cdpRuntime = pipeCdpRuntime(launched.browser);
       })();
       pendingCodexLaunch = launchPromise;
@@ -3626,7 +3651,7 @@ async function main() {
           cdpRuntime,
           source,
           sourceHash,
-          false,
+          Boolean(process.env.CODEX_TASKBOARD_SIDEBAR_STATUS && hasOpenPending()),
           null,
           injectedTargets,
           true,

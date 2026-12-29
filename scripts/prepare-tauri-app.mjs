@@ -17,12 +17,11 @@ import {
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-const nodeVersion = "22.23.2";
+import macNode from "./mac-node.json" with { type: "json" };
+
+const nodeVersion = macNode.version;
 const nodeArchitectures = ["arm64", "x64"];
-const nodeArchiveSha256 = {
-  arm64: "61130f394c1630d211dd50aecc4353d379480f36d3ac913cd85dbba1aed585c6",
-  x64: "58e99022c2ff89395576cc7fd4d98cea24bb68081475d5f88b801ee8729fb026",
-};
+const nodeArchiveSha256 = macNode;
 const windowsTarget = "x86_64-pc-windows-msvc";
 const windowsNodeArchiveName = `node-v${nodeVersion}-win-x64.zip`;
 const windowsNodeArchiveSha256 =
@@ -32,6 +31,7 @@ const linuxNodeArchiveName = `node-v${nodeVersion}-linux-x64.tar.gz`;
 const linuxNodeArchiveSha256 =
   "b294a556e639d64338823920e5866c21c02741742d2e1529ee1a225c1ec9252a";
 const supportedTargets = new Set([
+  "macos-user",
   "aarch64-apple-darwin",
   "x86_64-apple-darwin",
   "universal-apple-darwin",
@@ -272,6 +272,14 @@ async function copyApplicationResources() {
     path.join(appResources, "cli", "taskctl.mjs"),
   );
 
+  if (target === "macos-user") {
+    await copyFile(path.join(projectRoot, "scripts", "mac-launcher.mjs"),
+      path.join(appResources, "scripts", "mac-launcher.mjs"));
+    await cp(path.join(projectRoot, "skills", "track-project-progress"),
+      path.join(appResources, "skills", "track-project-progress"), { recursive: true });
+    return;
+  }
+
   if (target === windowsTarget) {
     const taskctlWrapper = [
       "@echo off",
@@ -330,6 +338,6 @@ await mkdir(runtimeCacheDirectory, { recursive: true });
 await copyApplicationResources();
 if (target === windowsTarget) await prepareWindowsNodeRuntime();
 else if (target === linuxTarget) await prepareLinuxNodeRuntime();
-else await prepareMacNodeRuntime();
+else if (target !== "macos-user") await prepareMacNodeRuntime();
 await rm(extractionDirectory, { recursive: true, force: true });
 console.log(`Prepared Tauri resources for ${target} with Node.js ${nodeVersion}`);
