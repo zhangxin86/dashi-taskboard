@@ -78,6 +78,7 @@ import {
   RelationIcon,
 } from "./components/SemanticIcons";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
+import { resolveBoardParent } from "../../shared/board-workspaces.mjs";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import { TaskDetail } from "./components/TaskDetail";
@@ -240,6 +241,7 @@ type ProjectAutomationOptions = Pick<
 >;
 
 interface AutomationRequestContext {
+  workspaceRoot?: string;
   taskboardProjectId: string;
   codexProjectId: string;
   codexProjectKind: "local" | "remote";
@@ -843,6 +845,7 @@ export function App() {
   const [projectDeleteIssueCount, setProjectDeleteIssueCount] = useState<number | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
   const [deviceWorkspacePaths, setDeviceWorkspacePaths] = useState(readDeviceWorkspacePaths);
+  const [nativeRoots, setNativeRoots] = useState<Record<string, string>>({});
   const [projectCodexIdentities, setProjectCodexIdentities] = useState(readProjectCodexIdentities);
   const [projectAutomations, setProjectAutomations] = useState(readProjectAutomations);
   const [automationPending, setAutomationPending] = useState(false);
@@ -1025,6 +1028,7 @@ export function App() {
     : deviceWorkspacePaths[selectedProjectId];
   const selectedProjectAutomation = projectAutomations[selectedProjectId];
   const automationProjectContext = useMemo<Partial<CodexProjectIdentity> & {
+    workspaceRoot?: string;
     unavailableReason: string | null;
   }>(() => {
     if (!embedded || window.parent === window) {
@@ -1061,6 +1065,30 @@ export function App() {
       return { ...savedIdentity, unavailableReason: null };
     }
 
+    // The sidebar can omit root paths. Use current device metadata, not
+    // browser history, and keep the board directory distinct from the host.
+    const parent = selectedProject.source === "local" && selectedProject.id !== GLOBAL_PROJECT_ID
+      ? resolveBoardParent(selectedProject.workspacePath, hostContext?.projects ?? [], nativeRoots)
+      : undefined;
+    if (parent !== undefined) {
+      if (!parent || !selectedProject.workspacePath) {
+        return { unavailableReason: text(
+          "未找到唯一匹配的 Codex 父项目，请核对看板目录",
+          "Check the board directory and its Codex parent project",
+        ) };
+      }
+      return {
+        codexProjectId: parent.id,
+        workspaceRoot: parent.root,
+        codexProjectKind: "local",
+        codexHostId: "local",
+        workspacePath: selectedProject.workspacePath,
+        unavailableReason: manageTaskboardSkillPath ? null : text(
+          "任务面板还没有读取到 Skill 路径",
+          "Taskboard has not received the Skill path",
+        ),
+      };
+    }
     const effectiveCodexProjectId = selectedProject.id === GLOBAL_PROJECT_ID
       ? hostContext?.projectId
       : selectedProject.id;
@@ -1108,6 +1136,7 @@ export function App() {
     };
   }, [
     deviceWorkspacePaths,
+    nativeRoots,
     embedded,
     hostContext,
     manageTaskboardSkillPath,
@@ -1115,6 +1144,7 @@ export function App() {
     selectedProject,
     text,
   ]);
+  const remoteHost = automationProjectContext.codexProjectKind === "remote" ? hostContext : null;
   const automationRequestContext = useMemo<AutomationRequestContext | null>(() => {
     if (
       !selectedProject
@@ -1131,8 +1161,9 @@ export function App() {
       codexHostId: automationProjectContext.codexHostId,
       projectName: selectedProject.name,
       workspacePath: automationProjectContext.workspacePath,
+      workspaceRoot: automationProjectContext.workspaceRoot,
       remoteProjects: automationProjectContext.codexProjectKind === "remote"
-        ? (hostContext?.projects ?? [])
+        ? (remoteHost?.projects ?? [])
             .filter((project) => (
               project.projectKind === "remote"
               && project.hostId === automationProjectContext.codexHostId
@@ -1151,7 +1182,11 @@ export function App() {
         : [],
       skillPath: manageTaskboardSkillPath,
     };
-  }, [automationProjectContext, hostContext, manageTaskboardSkillPath, selectedProject]);
+  }, [
+    automationProjectContext.codexProjectId, automationProjectContext.codexProjectKind,
+    automationProjectContext.codexHostId, automationProjectContext.workspacePath, automationProjectContext.workspaceRoot,
+    remoteHost, manageTaskboardSkillPath, selectedProject?.id, selectedProject?.name,
+  ]);
   const referenceTasks = useMemo(() => [...tasks, ...archivedTasks], [archivedTasks, tasks]);
   const detailTask = detailTaskIdentifier
     ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier) ?? null
@@ -1351,6 +1386,7 @@ export function App() {
         codexHostId: context.codexHostId,
         projectName: context.projectName,
         workspacePath: context.workspacePath,
+        workspaceRoot: context.workspaceRoot,
         remoteProjects: context.remoteProjects,
         skillPath: context.skillPath,
         ...(automationId ? { automationId } : {}),
@@ -1944,6 +1980,7 @@ export function App() {
       ));
       setManageTaskboardSkillPath(metadata.manageTaskboardSkillPath ?? "");
       setLocalAiChatAvailable(metadata.capabilities?.localAiChat === true);
+      setNativeRoots(workspaces);
       setDeviceWorkspacePaths((current) => {
         const next = { ...current, ...workspaces };
         delete next[GLOBAL_PROJECT_ID];
