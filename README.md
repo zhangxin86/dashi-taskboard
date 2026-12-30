@@ -4,9 +4,9 @@
 
 ## Install this fork on macOS
 
-> Install the Codex Taskboard plugin from https://github.com/zhangxin86/dashi-taskboard/tree/feat/macos-one-step
+> Install the Codex Taskboard plugin from https://github.com/zhangxin86/dashi-taskboard
 
-Send the line above to Codex. Install agents should read [INSTALL.md](INSTALL.md) and run `/bin/bash install.sh` in the requested checkout. It installs a private Node runtime, launcher, CLI and two skills. If Codex is already open, save your work, quit it and open **Dashi Taskboard** in your personal Applications folder. Verify with `/bin/bash install.sh doctor`. The npm and Tauri sections below are for developers.
+Send the line above to Codex. By default, Codex uses the latest commit on this fork’s `main` branch, reads [INSTALL.md](INSTALL.md) and runs `/bin/bash install.sh` in a clean checkout. It installs a private Node runtime, launcher, CLI and two skills. If Codex is already open, save your work, quit it and open **Dashi Taskboard** in your personal Applications folder. Verify with `/bin/bash install.sh doctor`. The npm and Tauri sections below are for developers.
 
 ---
 

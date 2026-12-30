@@ -4,9 +4,9 @@
 
 ## Mac 一句话安装
 
-> 帮我安装这个仓库中的插件 https://github.com/zhangxin86/dashi-taskboard/tree/feat/macos-one-step
+> 帮我安装这个仓库中的插件 https://github.com/zhangxin86/dashi-taskboard
 
-把上面一句发给 Codex。安装时先读 [INSTALL.md](INSTALL.md)，在对应分支的源码根目录运行 `/bin/bash install.sh`。自动准备 Node、安装启动器、CLI 和两个 Skill。若 Codex 正在运行，保存退出后从个人应用目录打开 **Dashi Taskboard**，用 `/bin/bash install.sh doctor` 验证。下文的 npm 和 Tauri 步骤供开发者使用。
+把上面一句发给 Codex。默认使用本仓库 `main` 分支的最新提交。Codex 会先读 [INSTALL.md](INSTALL.md)，在干净的源码根目录运行 `/bin/bash install.sh`，自动准备 Node、安装启动器、CLI 和两个 Skill。若 Codex 正在运行，保存退出后从个人应用目录打开 **Dashi Taskboard**，用 `/bin/bash install.sh doctor` 验证。下文的 npm 和 Tauri 步骤供开发者使用。
 
 ---
 
