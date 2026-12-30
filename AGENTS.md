@@ -1,3 +1,16 @@
+# Installing this fork on macOS
+
+For an install request, follow [INSTALL.md](INSTALL.md) from the requested revision. Run `/bin/bash install.sh` from a clean copy. Keep existing Codex sessions running. Report `restart_required` separately from `sidebar_verified`. Do not run the development build or claim tasks during installation.
+
+# Bug fixes in zhangxin86/dashi-taskboard
+
+For bug fixes in this fork, follow this workflow unless the user specifies a different scope.
+
+1. Fetch and verify `origin/main` in this fork. Start each independent fix in a temporary branch and worktree based on that commit. Keep related changes on the same branch.
+2. Verify the reported failure and the normal path. Open a PR against this fork’s `main`, review the diff and check CI. Resolve blockers and merge the reviewed head, preserving the commits. Keep the public install link pointed at the repository root.
+3. Fetch `origin/main` and confirm it contains the reviewed commit. Fast-forward the local `main` when safe. Remove the merged worktree and its local and remote branches only after checking for new commits, uncommitted work and active use.
+4. Report the PR, verification results and any cleanup still pending. Keep the original author's `upstream` repository, releases and installed copies outside this workflow unless separately requested.
+
 # Project Development Rules
 
 For feature work in this repository, use this order:

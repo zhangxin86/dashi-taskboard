@@ -31,7 +31,7 @@ import {
   getJiraConnection,
   getTaskboardRevision,
   getTaskboardMetadata,
-  listArchivedTasks,
+  listTaskPage,
   listDevelopmentContexts,
   listDeviceWorkspaces,
   listProjects,
@@ -77,7 +77,9 @@ import {
   RefreshIcon,
   RelationIcon,
 } from "./components/SemanticIcons";
+import { watchLocalStream } from "./localRealtime";
 import { ProjectAutomationMenu } from "./components/ProjectAutomationMenu";
+import { resolveBoardParent } from "../../shared/board-workspaces.mjs";
 import { TaskboardIcon } from "./components/TaskboardIcon";
 import { TaskContextMenu } from "./components/TaskContextMenu";
 import { TaskDetail } from "./components/TaskDetail";
@@ -240,6 +242,7 @@ type ProjectAutomationOptions = Pick<
 >;
 
 interface AutomationRequestContext {
+  workspaceRoot?: string;
   taskboardProjectId: string;
   codexProjectId: string;
   codexProjectKind: "local" | "remote";
@@ -566,6 +569,7 @@ function taskToDraft(task: Task): TaskDraft {
 }
 
 interface LocalRealtimeSyncProps {
+  loadedRevision: { readonly current: number | undefined };
   selectedProjectId: string;
   detailTaskId: string | null;
   refreshProjectList: () => Promise<void>;
@@ -581,6 +585,7 @@ interface LocalRealtimeSyncProps {
 }
 
 function LocalRealtimeSync({
+  loadedRevision,
   selectedProjectId,
   detailTaskId,
   refreshProjectList,
@@ -599,7 +604,6 @@ function LocalRealtimeSync({
   }, [selectedProjectId, detailTaskId]);
 
   useEffect(() => {
-    const source = new EventSource(eventsUrl);
     let refreshTimer: number | undefined;
     let refreshProjectsPending = false;
     const pendingTaskProjects = new Set<string | undefined>();
@@ -607,8 +611,9 @@ function LocalRealtimeSync({
     const scheduleRefresh = (options: { projects?: boolean; tasks?: boolean; projectId?: string }) => {
       refreshProjectsPending ||= options.projects === true;
       if (options.tasks) pendingTaskProjects.add(options.projectId);
-      window.clearTimeout(refreshTimer);
+      if (refreshTimer !== undefined) return;
       refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
         const { selectedProjectId } = selectionRef.current;
         if (refreshProjectsPending) void refreshProjectList();
         if (
@@ -691,9 +696,7 @@ function LocalRealtimeSync({
       }
     };
 
-    EVENT_NAMES.forEach((name) => source.addEventListener(name, handleEvent));
-    source.onopen = () => {
-      setConnection("live");
+    const catchUp = () => {
       const { selectedProjectId, detailTaskId } = selectionRef.current;
       void refreshProjectBoardDisplaySettings();
       scheduleRefresh({ projects: true, tasks: Boolean(selectedProjectId) });
@@ -705,17 +708,25 @@ function LocalRealtimeSync({
         setAttachmentsRevision((current) => current + 1);
       }
     };
-    source.onerror = () => {
-      setConnection("reconnecting");
-    };
-
+    const stop = watchLocalStream({
+      open: () => new EventSource(eventsUrl),
+      eventNames: EVENT_NAMES,
+      onEvent: handleEvent,
+      onConnected: () => {
+        setConnection("live");
+        catchUp();
+      },
+      onDisconnected: () => setConnection("reconnecting"),
+      getLoadedRevision: () => loadedRevision.current,
+      catchUp,
+    });
     return () => {
+      stop();
       window.clearTimeout(refreshTimer);
-      EVENT_NAMES.forEach((name) => source.removeEventListener(name, handleEvent));
-      source.close();
     };
   }, [
     eventsUrl,
+    loadedRevision,
     refreshProjectBoardDisplaySettings,
     refreshProjectList,
     refreshTasks,
@@ -843,6 +854,7 @@ export function App() {
   const [projectDeleteIssueCount, setProjectDeleteIssueCount] = useState<number | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
   const [deviceWorkspacePaths, setDeviceWorkspacePaths] = useState(readDeviceWorkspacePaths);
+  const [nativeRoots, setNativeRoots] = useState<Record<string, string>>({});
   const [projectCodexIdentities, setProjectCodexIdentities] = useState(readProjectCodexIdentities);
   const [projectAutomations, setProjectAutomations] = useState(readProjectAutomations);
   const [automationPending, setAutomationPending] = useState(false);
@@ -855,6 +867,7 @@ export function App() {
   const [automationCatalogError, setAutomationCatalogError] = useState<string | null>(null);
   const projectsRequestRef = useRef(0);
   const tasksRequestRef = useRef(0);
+  const loadedRevision = useRef<number | undefined>(undefined);
   const tasksRef = useRef<Task[]>([]);
   const undoSequenceRef = useRef(0);
   const undoStackRef = useRef<UndoOperation[]>([]);
@@ -1025,6 +1038,7 @@ export function App() {
     : deviceWorkspacePaths[selectedProjectId];
   const selectedProjectAutomation = projectAutomations[selectedProjectId];
   const automationProjectContext = useMemo<Partial<CodexProjectIdentity> & {
+    workspaceRoot?: string;
     unavailableReason: string | null;
   }>(() => {
     if (!embedded || window.parent === window) {
@@ -1061,6 +1075,30 @@ export function App() {
       return { ...savedIdentity, unavailableReason: null };
     }
 
+    // The sidebar can omit root paths. Use current device metadata, not
+    // browser history, and keep the board directory distinct from the host.
+    const parent = selectedProject.source === "local" && selectedProject.id !== GLOBAL_PROJECT_ID
+      ? resolveBoardParent(selectedProject.workspacePath, hostContext?.projects ?? [], nativeRoots)
+      : undefined;
+    if (parent !== undefined) {
+      if (!parent || !selectedProject.workspacePath) {
+        return { unavailableReason: text(
+          "未找到唯一匹配的 Codex 父项目，请核对看板目录",
+          "Check the board directory and its Codex parent project",
+        ) };
+      }
+      return {
+        codexProjectId: parent.id,
+        workspaceRoot: parent.root,
+        codexProjectKind: "local",
+        codexHostId: "local",
+        workspacePath: selectedProject.workspacePath,
+        unavailableReason: manageTaskboardSkillPath ? null : text(
+          "任务面板还没有读取到 Skill 路径",
+          "Taskboard has not received the Skill path",
+        ),
+      };
+    }
     const effectiveCodexProjectId = selectedProject.id === GLOBAL_PROJECT_ID
       ? hostContext?.projectId
       : selectedProject.id;
@@ -1108,6 +1146,7 @@ export function App() {
     };
   }, [
     deviceWorkspacePaths,
+    nativeRoots,
     embedded,
     hostContext,
     manageTaskboardSkillPath,
@@ -1115,6 +1154,7 @@ export function App() {
     selectedProject,
     text,
   ]);
+  const remoteHost = automationProjectContext.codexProjectKind === "remote" ? hostContext : null;
   const automationRequestContext = useMemo<AutomationRequestContext | null>(() => {
     if (
       !selectedProject
@@ -1131,8 +1171,9 @@ export function App() {
       codexHostId: automationProjectContext.codexHostId,
       projectName: selectedProject.name,
       workspacePath: automationProjectContext.workspacePath,
+      workspaceRoot: automationProjectContext.workspaceRoot,
       remoteProjects: automationProjectContext.codexProjectKind === "remote"
-        ? (hostContext?.projects ?? [])
+        ? (remoteHost?.projects ?? [])
             .filter((project) => (
               project.projectKind === "remote"
               && project.hostId === automationProjectContext.codexHostId
@@ -1151,12 +1192,18 @@ export function App() {
         : [],
       skillPath: manageTaskboardSkillPath,
     };
-  }, [automationProjectContext, hostContext, manageTaskboardSkillPath, selectedProject]);
+  }, [
+    automationProjectContext.codexProjectId, automationProjectContext.codexProjectKind,
+    automationProjectContext.codexHostId, automationProjectContext.workspacePath, automationProjectContext.workspaceRoot,
+    remoteHost, manageTaskboardSkillPath, selectedProject?.id, selectedProject?.name,
+  ]);
   const referenceTasks = useMemo(() => [...tasks, ...archivedTasks], [archivedTasks, tasks]);
   const detailTask = detailTaskIdentifier
     ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier) ?? null
     : null;
   const detailTaskId = detailTask?.id ?? null;
+  const documentProject = useRef(selectedProjectId);
+  documentProject.current = detailTask?.projectId ?? selectedProjectId;
   const contextMenuTask = contextMenu
     ? tasks.find((task) => task.id === contextMenu.taskId) ?? null
     : null;
@@ -1351,6 +1398,7 @@ export function App() {
         codexHostId: context.codexHostId,
         projectName: context.projectName,
         workspacePath: context.workspacePath,
+        workspaceRoot: context.workspaceRoot,
         remoteProjects: context.remoteProjects,
         skillPath: context.skillPath,
         ...(automationId ? { automationId } : {}),
@@ -1861,6 +1909,12 @@ export function App() {
         return;
       }
 
+      if (message.type === "taskboard:document-open-error" && message.payload) {
+        const { error } = message.payload as { error?: unknown };
+        setActionError(typeof error === "string" ? error : textRef.current("无法打开本地文档。", "Could not open local document."));
+        return;
+      }
+
       if (message.type === "taskboard:thread-open-error" && message.payload) {
         const payload = message.payload as { error?: unknown };
         setActionError(typeof payload.error === "string"
@@ -1877,7 +1931,7 @@ export function App() {
       if (host === "codex") void publishHostRuntime(payload);
     }
 
-    const removeExternalLinkHandler = installEmbeddedExternalLinkHandler();
+    const removeExternalLinkHandler = installEmbeddedExternalLinkHandler(() => documentProject.current);
     window.addEventListener("message", receiveHostMessage);
     postEmbeddedHostMessage({ type: "taskboard:frame-awaiting-challenge" });
     return () => {
@@ -1944,6 +1998,7 @@ export function App() {
       ));
       setManageTaskboardSkillPath(metadata.manageTaskboardSkillPath ?? "");
       setLocalAiChatAvailable(metadata.capabilities?.localAiChat === true);
+      setNativeRoots(workspaces);
       setDeviceWorkspacePaths((current) => {
         const next = { ...current, ...workspaces };
         delete next[GLOBAL_PROJECT_ID];
@@ -2036,11 +2091,17 @@ export function App() {
     ));
     try {
       const taskProjectId = projectId === ALL_PROJECTS_ID ? undefined : projectId;
-      const [nextTasks, nextArchivedTasks] = await Promise.all([
-        listTasks(taskProjectId, options.signal),
-        listArchivedTasks(taskProjectId, options.signal),
+      const [active, archived] = await Promise.all([
+        listTaskPage(taskProjectId, "false", options.signal),
+        listTaskPage(taskProjectId, "true", options.signal),
       ]);
       if (requestId !== tasksRequestRef.current) return;
+      // A move between the two reads leaves the older page needing a refresh.
+      loadedRevision.current = active.revision !== undefined && archived.revision !== undefined
+        ? Math.min(active.revision, archived.revision)
+        : undefined;
+      const nextTasks = active.tasks;
+      const nextArchivedTasks = archived.tasks;
       setTasks(sortTasks(nextTasks));
       setArchivedTasks(sortTasks(nextArchivedTasks));
       setProjects((current) => current.map((project) => {
@@ -2059,7 +2120,7 @@ export function App() {
         setTasksLoadError({ source: "tasks", requestId, message: errorMessage(error) });
       }
     } finally {
-      if (!options.quiet && requestId === tasksRequestRef.current) setTasksLoading(false);
+      if (requestId === tasksRequestRef.current) setTasksLoading(false);
     }
   }, []);
 
@@ -3372,6 +3433,7 @@ export function App() {
       <div className={`app-shell${embedded ? " embedded" : ""}`} style={appShellStyle}>
       {taskboardMetadata && taskboardMetadata.mode !== "cloud" && (
         <LocalRealtimeSync
+          loadedRevision={loadedRevision}
           selectedProjectId={taskScopeProjectId}
           detailTaskId={detailTaskId}
           refreshProjectList={refreshProjectList}

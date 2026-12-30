@@ -18,7 +18,7 @@ export function postEmbeddedHostMessage(message) {
   }, "*");
 }
 
-export function installEmbeddedExternalLinkHandler() {
+export function installEmbeddedExternalLinkHandler(getProjectId) {
   const handleClick = (event) => {
     const link = event.target instanceof Element
       ? event.target.closest('a[target="_blank"]')
@@ -27,6 +27,18 @@ export function installEmbeddedExternalLinkHandler() {
 
     const rawHref = link.getAttribute("href");
     if (!rawHref) return;
+
+    if (rawHref.startsWith("/") && !rawHref.startsWith("//") && !rawHref.startsWith("/api/")
+        && link.closest(".issue-description-document")) {
+      event.preventDefault();
+      if (event.isTrusted && getProjectId) {
+        postEmbeddedHostMessage({
+          type: "taskboard:open-document",
+          payload: { href: rawHref, projectId: getProjectId() },
+        });
+      }
+      return;
+    }
 
     let url;
     try {

@@ -2,6 +2,14 @@
 
 # Codex Taskboard
 
+## Mac 一句话安装
+
+> 帮我安装这个仓库中的插件 https://github.com/zhangxin86/dashi-taskboard
+
+把上面一句发给 Codex。默认使用本仓库 `main` 分支的最新提交。Codex 会先读 [INSTALL.md](INSTALL.md)，在干净的源码根目录运行 `/bin/bash install.sh`，自动准备 Node、安装启动器、CLI 和两个 Skill。若 Codex 正在运行，保存退出后从个人应用目录打开 **Dashi Taskboard**，用 `/bin/bash install.sh doctor` 验证。下文的 npm 和 Tauri 步骤供开发者使用。
+
+---
+
 一个本地优先的议题面板，可在浏览器中运行，也可通过独立 CDP 启动器或其注入脚本嵌入 Codex。同一套 HTTP API 为 React UI 和随附 Codex Skill 使用的 `taskctl` CLI 提供支持。
 
 ![Codex Taskboard 产品截图](docs/assets/codex-taskboard.png)
@@ -117,7 +125,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 npm run app:build
 ```
 
-从 Finder 打开 `src-tauri/target/universal-apple-darwin/release/bundle/macos/Codex Taskboard.app`。DMG 位于 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`。如果只需安装稳定版，请从 [GitHub Releases](https://github.com/chuspeeism/dashi-taskboard/releases/latest) 下载当前 DMG。
+从 Finder 打开 `src-tauri/target/universal-apple-darwin/release/bundle/macos/Codex Taskboard.app`。DMG 位于 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`。上游 DMG 不包含此 fork 的适配。请按顶部说明安装此版本。
 
 该 App 包含自己的 Node 运行时、Taskboard 服务、构建后的 Web UI、Skill、CLI 包装器和注入脚本。它会启动服务，复用已打开且有可用 CDP 渲染器的 Codex；普通 Codex 没有 CDP 时，它会在该实例的原生浏览面板中打开 Taskboard；没有打开 Codex 时，它会启动官方 Codex App。有可用 CDP 时，它会等待渲染器并注入侧边栏入口，然后在不显示终端窗口的情况下打开面板。该 App 可以复制到本检出目录之外；目标 Mac 只需安装官方 Codex App，不需要此仓库、系统 Node 安装或单独的 Codex CLI 安装。Taskboard 数据存储在 `~/Library/Application Support/Codex Taskboard`，启动器输出写入 `~/Library/Logs/Codex Taskboard/codex-taskboard-launcher.log`。
 

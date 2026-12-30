@@ -2,6 +2,14 @@
 
 # Codex Taskboard
 
+## Install this fork on macOS
+
+> Install the Codex Taskboard plugin from https://github.com/zhangxin86/dashi-taskboard
+
+Send the line above to Codex. By default, Codex uses the latest commit on this fork’s `main` branch, reads [INSTALL.md](INSTALL.md) and runs `/bin/bash install.sh` in a clean checkout. It installs a private Node runtime, launcher, CLI and two skills. If Codex is already open, save your work, quit it and open **Dashi Taskboard** in your personal Applications folder. Verify with `/bin/bash install.sh doctor`. The npm and Tauri sections below are for developers.
+
+---
+
 A local-first issue board that runs in a browser and can be embedded in Codex through the standalone CDP launcher or its injection script. The same HTTP API powers the React UI and the `taskctl` CLI used by the bundled Codex Skill.
 
 ![Codex Taskboard product screenshot](docs/assets/codex-taskboard.png)
@@ -117,7 +125,7 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 npm run app:build
 ```
 
-Open `src-tauri/target/universal-apple-darwin/release/bundle/macos/Codex Taskboard.app` from Finder. The DMG is in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. If you only want the stable App, download the current DMG from [GitHub Releases](https://github.com/chuspeeism/dashi-taskboard/releases/latest).
+Open `src-tauri/target/universal-apple-darwin/release/bundle/macos/Codex Taskboard.app` from Finder. The DMG is in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`. Upstream DMGs omit this fork’s changes. Follow the installation section above for this fork.
 
 The App contains its own Node runtime, Taskboard service, built web UI, Skill, CLI wrapper, and injection script. It starts the service, reuses an open Codex with a reachable CDP renderer, opens Taskboard in the native browser panel of an ordinary Codex without CDP, or launches the official Codex app when no Codex is open. It waits for the renderer, injects the sidebar entry when CDP is available, and opens the panel without showing a terminal window. The App can be copied away from this checkout; the target Mac only needs the official Codex app and does not need this repository, a system Node installation, or a separate Codex CLI installation. Taskboard data is stored in `~/Library/Application Support/Codex Taskboard`, and launcher output is written to `~/Library/Logs/Codex Taskboard/codex-taskboard-launcher.log`.
 

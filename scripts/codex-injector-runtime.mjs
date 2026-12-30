@@ -28,6 +28,11 @@ function parseHostRequest(payload, parseAutomationRequest) {
     && typeof request.frameCapability === "string"
     && /^[a-f0-9-]{36,80}$/i.test(request.frameCapability)
   ) return { id, request, error: null };
+  if (request.action === "open-document"
+      && typeof request.projectId === "string" && request.projectId.length > 0 && request.projectId.length <= 128
+      && typeof request.href === "string" && request.href.startsWith("/") && request.href.length <= 8192) {
+    return { id, request, error: null };
+  }
   if (request.action === "open-external" && typeof request.url === "string") {
     try {
       const url = new URL(request.url);
@@ -120,6 +125,8 @@ export async function handleHostBindingPayload(params, handlers) {
       result = await handlers.readCurrentUser();
     } else if (parsed.request.action === "load-frame") {
       result = await handlers.loadFrame(parsed.request);
+    } else if (parsed.request.action === "open-document") {
+      result = await handlers.openDocument(parsed.request);
     } else if (parsed.request.action === "open-external") {
       result = await handlers.openExternal(parsed.request);
     } else if (parsed.request.action === "open-attachment") {
