@@ -1714,6 +1714,14 @@
       void handleAutomationRequest(message.payload);
       return;
     }
+    if (message.type === "taskboard:open-document") {
+      if (!active || !frameReady || navigator.userActivation?.isActive === false) return;
+      const { href, projectId } = message.payload ?? {};
+      void requestHost("open-document", { href, projectId }).catch((error) => {
+        postToFrame({ type: "taskboard:document-open-error", payload: { error: error.message } });
+      });
+      return;
+    }
     if (message.type === "taskboard:open-external") {
       handleExternalOpen(message.payload);
       return;

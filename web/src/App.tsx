@@ -1202,6 +1202,8 @@ export function App() {
     ? referenceTasks.find((task) => task.identifier === detailTaskIdentifier) ?? null
     : null;
   const detailTaskId = detailTask?.id ?? null;
+  const documentProject = useRef(selectedProjectId);
+  documentProject.current = detailTask?.projectId ?? selectedProjectId;
   const contextMenuTask = contextMenu
     ? tasks.find((task) => task.id === contextMenu.taskId) ?? null
     : null;
@@ -1907,6 +1909,12 @@ export function App() {
         return;
       }
 
+      if (message.type === "taskboard:document-open-error" && message.payload) {
+        const { error } = message.payload as { error?: unknown };
+        setActionError(typeof error === "string" ? error : textRef.current("无法打开本地文档。", "Could not open local document."));
+        return;
+      }
+
       if (message.type === "taskboard:thread-open-error" && message.payload) {
         const payload = message.payload as { error?: unknown };
         setActionError(typeof payload.error === "string"
@@ -1923,7 +1931,7 @@ export function App() {
       if (host === "codex") void publishHostRuntime(payload);
     }
 
-    const removeExternalLinkHandler = installEmbeddedExternalLinkHandler();
+    const removeExternalLinkHandler = installEmbeddedExternalLinkHandler(() => documentProject.current);
     window.addEventListener("message", receiveHostMessage);
     postEmbeddedHostMessage({ type: "taskboard:frame-awaiting-challenge" });
     return () => {

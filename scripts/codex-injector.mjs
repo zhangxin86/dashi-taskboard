@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { resolvePort } from "../server/app.mjs";
+import { openLocalDocument } from "../shared/local-document.mjs";
 import { resolveCodexExecutable } from "../shared/codex-executable.mjs";
 import { withoutTaskboardLauncherEnvironment } from "../shared/codex-environment.mjs";
 import {
@@ -2626,6 +2627,7 @@ function installTaskboardHostBinding(
         request.frameCapability,
       ),
       openExternal: openExternalUrl,
+      openDocument: (request) => openLocalDocument(request, taskboardRequest),
       openAttachment,
       runAutomation: (request) => (
         (async () => {
